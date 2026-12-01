@@ -212,7 +212,7 @@ class CastMediaPreparer(
         val poToken = info.poToken ?: throw IOException("O YouTube não liberou este vídeo (sem PO Token)")
         session.setPoToken(poToken)
         session.setInfoReloader(SabrPlayerReloader)
-        val coordinator = SabrRequestCoordinator(session, SabrAttestationRetryHandler(info.videoId), null)
+        val coordinator = SabrRequestCoordinator(session, SabrAttestationRetryHandler(info.videoId, poToken), null)
 
         val outputs = targets.associate { it.resourceIndex to FileOutputStream(it.file) }
         try {
