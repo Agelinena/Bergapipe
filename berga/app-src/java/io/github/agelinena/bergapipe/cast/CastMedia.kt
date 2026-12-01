@@ -208,6 +208,9 @@ class CastMediaPreparer(
         val targets = built.mapIndexed { i, target -> target.copy(file = files[i]) }
         addTotal(targets.sumOf { it.format.contentLength.coerceAtLeast(0) })
 
+        if (info.isPostLive) {
+            throw IOException("Transmissões ao vivo já encerradas ainda não vão para a TV")
+        }
         val session = YoutubeSabrSession(info)
         val poToken = info.poToken ?: throw IOException("O YouTube não liberou este vídeo (sem PO Token)")
         session.setPoToken(poToken)
@@ -216,7 +219,11 @@ class CastMediaPreparer(
 
         val outputs = targets.associate { it.resourceIndex to FileOutputStream(it.file) }
         try {
-            val writer = SabrSegmentWriter(targets, outputs) { _, delta -> reportBytes(delta) }
+            // Lives encerradas (postLive) pedem passos extras do SabrDownloader que o cast não
+            // repete; elas são recusadas antes, em fetchSabr.
+            val writer = SabrSegmentWriter(
+                targets, outputs, { _, delta -> reportBytes(delta) }, postLive = false,
+            )
             writer.observeWrittenInitializations()
             request(coordinator, YoutubeSabrRequest.preparation(0L, targets.map { it.format }), writer)
             writer.observeWrittenInitializations()
@@ -225,7 +232,13 @@ class CastMediaPreparer(
             while (!isComplete(targets)) {
                 checkCancelled()
                 val playerTimeMs = targets.minOf { t ->
-                    if (t.nextWriteSequence <= 1) 0L else t.timeline?.getEndMs(t.nextWriteSequence - 1) ?: 0L
+                    // Igual ao SabrDownloader: a linha do tempo pode não começar na sequência 1.
+                    val timeline = t.timeline
+                    when {
+                        timeline == null -> 0L
+                        t.nextWriteSequence <= timeline.startSequence -> timeline.getStartMs(timeline.startSequence)
+                        else -> timeline.getEndMs(t.nextWriteSequence - 1)
+                    }
                 }
                 val tracks = targets.sortedBy { if (it.format.isAudio) 0 else 1 }.map {
                     YoutubeSabrRequest.Track.of(it.format, it.timeline, it.nextWriteSequence - 1)
